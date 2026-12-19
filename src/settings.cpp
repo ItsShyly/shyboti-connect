@@ -34,7 +34,7 @@ std::string configPath(const std::string &file)
 
 json readJsonFile(const std::string &path)
 {
-	// >>> u8path, non-ascii user folders break plain strings on windows
+	// >>> u8path, windows unicode folders
 	std::ifstream f(fs::u8path(path), std::ios::binary);
 	if (!f)
 		return json();
@@ -79,7 +79,7 @@ Config loadConfig()
 	if (j.is_object() && j.contains("previewAutoLower"))
 		c.previewAutoLower = jtruthy(j, "previewAutoLower");
 	c.multiviewOnStart = jtruthy(j, "multiviewOnStart");
-	// >>> no token yet, check the agent's config
+	// >>> no token, take old agent one
 	if (c.token.empty()) {
 		fs::path old = homeDir() / ".shyboti-agent" / "config.json";
 		std::ifstream f(old, std::ios::binary);
@@ -109,7 +109,7 @@ void saveConfig(const Config &c)
 	writeJsonFile(configPath("config.json"), j);
 }
 
-// vvv log, ring buffer for the settings window vvv
+// vvv log ring buffer vvv
 static std::mutex logMu;
 static std::deque<std::string> logLines;
 

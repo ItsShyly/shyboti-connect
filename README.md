@@ -17,7 +17,8 @@ OBS plugin that connects OBS to ShyBoti.
 
 ## Install
 
-Download the file for your system from the [latest release](../../releases/latest).
+Download the file for your system from the [latest release](../../releases/latest)
+(or the download buttons on the ShyBoti dashboard). Not "Source code", that one has no plugin inside.
 
 ### Windows
 
@@ -41,6 +42,15 @@ Close OBS and install the `.deb`:
 sudo apt install ./shyboti-obs-*.deb
 ```
 
+## Update
+
+When a new version is out, the ShyBoti dock in OBS shows **Update now** (from 0.3.0 on).
+Stop your stream and recording first.
+
+- Windows: installs the update and starts OBS again.
+- Linux with the `.deb`: same, your system asks for your password.
+- macOS and other Linux installs: opens the download.
+
 ## Connect
 
 1. On the ShyBoti dashboard, open **OBS** and generate a pairing token.
@@ -55,7 +65,3 @@ Built by GitHub Actions on push (Windows, macOS, Ubuntu), set up from obs-plugin
 Downloads land under the run's Artifacts.
 
 Dependencies are fetched at configure time: nlohmann/json, IXWebSocket, mbedTLS (Windows).
-
-## Known gaps
-
-- No auto update yet. New versions are installed by hand from the releases.

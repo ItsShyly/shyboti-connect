@@ -59,8 +59,10 @@ function Package {
     Remove-Item @RemoveArgs
 
     Log-Group "Archiving ${ProductName}..."
+    # >>> only the plugin folder, mbedtls installs headers/libs next to it
+    Remove-Item -ErrorAction SilentlyContinue -Path "${ProjectRoot}/release/${Configuration}/${ProductName}/bin/64bit/*.pdb"
     $CompressArgs = @{
-        Path = (Get-ChildItem -Path "${ProjectRoot}/release/${Configuration}" -Exclude "${OutputName}*.*")
+        Path = "${ProjectRoot}/release/${Configuration}/${ProductName}"
         CompressionLevel = 'Optimal'
         DestinationPath = "${ProjectRoot}/release/${OutputName}.zip"
         Verbose = ($Env:CI -ne $null)

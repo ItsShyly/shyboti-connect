@@ -36,7 +36,7 @@ static const Preset PRESETS[] = {
 	{960, 30, 600, "medium"},
 	{1280, 30, 1200, "high"},
 };
-static const size_t PV_MAX_SCENES = 2; // <<< each extra scene costs gpu + an encoder
+static const size_t PV_MAX_SCENES = 2; // <<< each costs gpu and encoder
 // >>> server pings every 10s, no ping = nobody watching
 static const auto PV_KEEPALIVE = std::chrono::seconds(25);
 // >>> wait a bit before going back up
@@ -51,7 +51,7 @@ struct Feed {
 	obs_encoder_t *enc = nullptr;
 	obs_output_t *out = nullptr;
 	std::atomic<bool> waitKey{true};
-	// vvv picked scenes only, we draw those ourselves vvv
+	// vvv picked scenes only vvv
 	obs_source_t *scene_src = nullptr;
 	video_t *video = nullptr;
 	gs_texrender_t *tr = nullptr;
@@ -64,13 +64,13 @@ struct Feed {
 
 static std::mutex pvMu;
 static std::map<std::string, std::unique_ptr<Feed>> feeds;
-// >>> remember what worked so we don't retry broken ones
+// >>> skip known broken encoders
 static std::string pvEncIdTex, pvEncIdRaw;
 static int pvRunningQuality = -1;
 static std::vector<std::string> pvWanted;
 static std::chrono::steady_clock::time_point pvLastOn;
 
-// vvv fake output, just forwards packets to shyboti vvv
+// vvv fake output vvv
 struct PvData {
 	obs_output_t *output;
 	Feed *feed;
@@ -107,13 +107,13 @@ static void pvStop(void *data, uint64_t)
 	obs_output_end_data_capture(static_cast<PvData *>(data)->output);
 }
 
-// >>> header layout must match previewVideo.ts on the server
+// >>> must match previewVideo.ts
 static void pvPacket(void *data, struct encoder_packet *pkt)
 {
 	Feed *feed = static_cast<PvData *>(data)->feed;
 	if (!pkt || pkt->type != OBS_ENCODER_VIDEO)
 		return;
-	// >>> after a drop, wait for a keyframe or the picture breaks
+	// >>> after drop, wait for keyframe
 	if (feed->waitKey && !pkt->keyframe)
 		return;
 
@@ -133,7 +133,7 @@ static void pvPacket(void *data, struct encoder_packet *pkt)
 	std::memcpy(&buf[10], &nameLen, 2);
 	if (nameLen)
 		std::memcpy(&buf[12], feed->scene.data(), nameLen);
-	// >>> codec info on every keyframe, so late viewers can start
+	// >>> sps pps for late viewers
 	if (extraSize)
 		std::memcpy(&buf[head], extra, extraSize);
 	std::memcpy(&buf[head + extraSize], pkt->data, pkt->size);
@@ -160,8 +160,8 @@ void previewRegister()
 	obs_register_output(&out);
 }
 
-// vvv encoder pick, gpu first, x264 if nothing else works vvv
-// >>> gpu encoders crash on our own video (no core mix), scenes get x264 only
+// vvv encoder pick vvv
+// >>> gpu crashes on own video, x264
 static std::vector<std::string> pvEncoderIds(bool raw)
 {
 	std::vector<std::string> hw;
@@ -196,7 +196,7 @@ static obs_data_t *pvSettings(const std::string &id, const Preset &p)
 	obs_data_t *s = obs_data_create();
 	obs_data_set_string(s, "rate_control", "CBR");
 	obs_data_set_int(s, "bitrate", p.kbps);
-	// >>> keyframe every second, scene switches don't hang long
+	// >>> keyframe every second
 	obs_data_set_int(s, "keyint_sec", 1);
 	// >>> no b frames, every encoder names it differently
 	if (id == "obs_x264") {
@@ -219,7 +219,7 @@ static obs_data_t *pvSettings(const std::string &id, const Preset &p)
 	return s;
 }
 
-// >>> grab last frame's copy, gpu is done so obs never waits
+// >>> last frame copy, obs never waits
 static void feedTick(void *param, float)
 {
 	auto *f = static_cast<Feed *>(param);
@@ -321,7 +321,7 @@ static bool feedStart(Feed &f, const std::string &encId, const Preset &p)
 			obs_source_release(scene);
 			return false;
 		}
-		// >>> "showing" not "active", so media doesn't restart
+		// >>> showing not active, no media restart
 		obs_source_inc_showing(scene);
 		f.scene_src = scene;
 		f.w = w;
@@ -414,7 +414,7 @@ static json applyLocked(const std::vector<std::string> &wanted)
 		teardownAllLocked();
 	pvRunningQuality = q;
 	if (q == 0) {
-		pvWanted = wanted; // <<< so turning it back on is instant
+		pvWanted = wanted; // <<< instant back on
 		status["running"] = json::array();
 		return status;
 	}

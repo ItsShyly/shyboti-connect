@@ -31,7 +31,8 @@ static std::atomic<bool> identified{false};
 static std::mutex chMu;
 static std::string channel;
 
-// vvv one worker for relay requests, keeps them in order vvv
+// vvv request worker vvv
+// >>> one thread, keeps order
 static std::mutex qMu;
 static std::condition_variable qCv;
 static std::deque<std::function<void()>> queue;
@@ -46,7 +47,7 @@ static void enqueue(std::function<void()> fn)
 	{
 		std::lock_guard<std::mutex> l(qMu);
 		if (queue.size() > 200)
-			return; // <<< dashboard spam shouldn't eat memory
+			return; // <<< cap, dashboard spam
 		queue.push_back(std::move(fn));
 	}
 	qCv.notify_one();
@@ -91,7 +92,7 @@ void relaySendEvent(const std::string &type, const json &data)
 	sendJson({{"op", "event"}, {"type", type}, {"data", data}});
 }
 
-// >>> false = dropped, slow upload backs up here instead of in obs
+// >>> false means dropped, backpressure
 bool relaySendBinary(const std::string &buf)
 {
 	if (!identified)
@@ -117,7 +118,7 @@ std::string relayChannel()
 	return channel;
 }
 
-// >>> newest release, the server tells us on connect and every pong
+// >>> sent on connect and pong
 static std::string latestPlugin;
 static void noteLatest(const json &msg)
 {
@@ -134,8 +135,8 @@ std::string relayLatestPlugin()
 	return latestPlugin;
 }
 
-// >>> same server as the relay, wss://x/api/agent -> https://x/api/agent/download/<os>
-std::string relayDownloadUrl()
+// >>> same server as the relay, wss://x/api/agent -> https://x/api/agent
+std::string relayHttpUrl(const std::string &path)
 {
 	std::string url = loadConfig().relayUrl;
 	if (url.rfind("wss://", 0) == 0)
@@ -144,13 +145,7 @@ std::string relayDownloadUrl()
 		url = "http://" + url.substr(5);
 	while (!url.empty() && url.back() == '/')
 		url.pop_back();
-#if defined(_WIN32)
-	return url + "/download/windows";
-#elif defined(__APPLE__)
-	return url + "/download/mac";
-#else
-	return url + "/download/linux";
-#endif
+	return url + path;
 }
 
 // vvv incoming vvv
@@ -205,7 +200,7 @@ static void handleMessage(ix::WebSocket *self, const std::string &raw)
 		if (reason == "invalid_token") {
 			state = RelayState::InvalidToken;
 			log("The pairing token is wrong or was regenerated. Paste the new one in Tools > ShyBoti.");
-			// >>> bad token, don't hammer the server retrying
+			// >>> bad token, dont retry
 			self->disableAutomaticReconnection();
 			self->close();
 		}
@@ -264,7 +259,7 @@ void relayStart()
 			previewOff();
 			uint16_t code = m->closeInfo.code;
 			if (code == 4002) {
-				// >>> two agents kick each other forever otherwise
+				// >>> two agents kick each other
 				state = RelayState::Replaced;
 				log("Another ShyBoti agent took over this channel. Close the old agent, then press Connect.");
 				self->disableAutomaticReconnection();
@@ -337,7 +332,7 @@ static void tickerLoop()
 		if (now < nextBitrate)
 			continue;
 		nextBitrate = now + std::chrono::seconds(3);
-		// >>> obs gives total bytes, not live kbps, so diff two samples
+		// >>> obs gives total bytes, diff
 		try {
 			json d = obsRequest("GetStreamStatus");
 			bool streaming = jtruthy(d, "outputActive");
@@ -347,7 +342,7 @@ static void tickerLoop()
 				if (haveLast) {
 					double secs = std::chrono::duration<double>(now - lastAt).count();
 					double delta = bytes - lastBytes;
-					// >>> negative = stream restarted, skip
+					// >>> negative, stream restarted
 					if (secs > 0 && delta >= 0)
 						kbps = (int)std::lround(delta * 8 / 1000 / secs);
 				}
@@ -359,10 +354,20 @@ static void tickerLoop()
 			}
 			double congestion = 0;
 			jnum(d, "outputCongestion", congestion);
-			relaySendEvent("BitrateUpdate",
-				       {{"kbps", kbps}, {"congested", congestion > 0.15}, {"streaming", streaming}});
+			json liveMs, droppedPct;
+			double dur, skipped, total;
+			if (streaming && jnum(d, "outputDuration", dur))
+				liveMs = (int64_t)std::llround(dur);
+			if (streaming && jnum(d, "outputSkippedFrames", skipped) &&
+			    jnum(d, "outputTotalFrames", total) && total > 0)
+				droppedPct = std::round(skipped / total * 1000) / 10;
+			relaySendEvent("BitrateUpdate", {{"kbps", kbps},
+							 {"congested", congestion > 0.15},
+							 {"streaming", streaming},
+							 {"live_ms", liveMs},
+							 {"dropped_pct", droppedPct}});
 			previewNoteCongestion(streaming && congestion > 0.15);
-			// >>> rules run here even when shyboti is unreachable
+			// >>> rules run offline too
 			if (kbps.is_number())
 				rulesOnBitrate(kbps.get<int>());
 		} catch (...) {
@@ -407,7 +412,7 @@ void agentStop()
 	running = false;
 	qCv.notify_all();
 	tickCv.notify_all();
-	// >>> stuck request shouldn't block obs exit, 3s max
+	// >>> 3s max, dont block exit
 	for (int i = 0; i < 30 && busy; i++)
 		std::this_thread::sleep_for(std::chrono::milliseconds(100));
 	if (worker.joinable()) {

@@ -10,7 +10,6 @@
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
-#include <QDesktopServices>
 #include <QDialog>
 #include <QDockWidget>
 #include <QHBoxLayout>
@@ -30,7 +29,6 @@
 #include <QScrollBar>
 #include <QThread>
 #include <QTimer>
-#include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -105,14 +103,14 @@ static QString statusText()
 	}
 }
 
-// vvv shared state for dock, menu and settings window vvv
+// vvv shared state vvv
 static const char *DOCK_ID = "shyboti-dock";
-static bool autoConnect = true; // <<< cached, refresh runs twice a second
+static bool autoConnect = true; // <<< cached, refresh runs 2x/s
 static int previewQuality = 2;
 static bool previewAutoLower = true;
 static bool multiviewOnStart = false;
 
-// >>> "0.2.10" beats "0.2.9", plain string compare gets that wrong
+// >>> string compare gets 0.2.10 wrong
 static bool isNewer(const std::string &latest, const std::string &current)
 {
 	auto parts = [](const std::string &v) {
@@ -186,7 +184,7 @@ static void setAutoConnect(bool on)
 	log(on ? "Auto connect on." : "Auto connect off.");
 }
 
-// >>> preview picks it up on its next tick, no restart needed here
+// >>> preview picks it up next tick
 static void setPreview(int quality, bool autoLower)
 {
 	if (previewQuality == quality && previewAutoLower == autoLower)
@@ -234,6 +232,7 @@ struct Controls {
 	QPointer<QCheckBox> multiviewBox;
 	QPointer<QWidget> updateRow;
 	QPointer<QLabel> updateText;
+	QPointer<QPushButton> updateBtn;
 };
 static std::vector<Controls> controls;
 static QPointer<QTimer> refreshTimer;
@@ -249,8 +248,13 @@ static void refreshControls()
 	for (auto &c : controls) {
 		QSignalBlocker blockM(c.multiviewBox);
 		c.multiviewBox->setChecked(multiviewOnStart);
-		c.updateRow->setVisible(!update.isEmpty());
-		c.updateText->setText(T("Update.Available").arg(update));
+		UpdateState st = updateState();
+		c.updateRow->setVisible(st != UpdateState::Idle || !update.isEmpty());
+		c.updateText->setText(st == UpdateState::Loading     ? T("Update.Loading")
+				      : st == UpdateState::Installed ? T("Update.Installed")
+								     : T("Update.Available").arg(update));
+		c.updateBtn->setText(T(st == UpdateState::Installed ? "Update.Restart" : "Update.Now"));
+		c.updateBtn->setEnabled(st != UpdateState::Loading);
 		c.dot->setStyleSheet(dotCss);
 		c.text->setText(status);
 		c.button->setText(label);
@@ -264,8 +268,7 @@ static void refreshControls()
 	}
 }
 
-// >>> status row + connect button + options, same in dock and window.
-// update row comes back so the dock can put it at the very bottom
+// >>> returns update row, dock puts it last
 static QWidget *addControls(QWidget *parent, QVBoxLayout *lay, std::function<QString()> token)
 {
 	auto *dot = new QLabel(parent);
@@ -284,7 +287,7 @@ static QWidget *addControls(QWidget *parent, QVBoxLayout *lay, std::function<QSt
 	});
 	QObject::connect(autoBox, &QCheckBox::toggled, parent, [](bool on) { setAutoConnect(on); });
 
-	// >>> live preview quality, index = config value
+	// >>> index is config value
 	auto *quality = new QComboBox(parent);
 	quality->addItems({T("Preview.Off"), T("Preview.Low"), T("Preview.Medium"), T("Preview.High")});
 	auto *qualityRow = new QHBoxLayout();
@@ -305,9 +308,11 @@ static QWidget *addControls(QWidget *parent, QVBoxLayout *lay, std::function<QSt
 	updateLay->setContentsMargins(0, 0, 0, 0);
 	auto *updateText = new QLabel(updateRow);
 	updateText->setWordWrap(true);
-	auto *updateBtn = new QPushButton(T("Update.Download"), updateRow);
-	QObject::connect(updateBtn, &QPushButton::clicked, updateRow,
-			 []() { QDesktopServices::openUrl(QUrl(QString::fromStdString(relayDownloadUrl()))); });
+	auto *updateBtn = new QPushButton(T("Update.Now"), updateRow);
+	QObject::connect(updateBtn, &QPushButton::clicked, updateRow, []() {
+		updateRun();
+		refreshControls();
+	});
 	updateLay->addWidget(updateText);
 	updateLay->addWidget(updateBtn);
 	updateRow->hide();
@@ -318,7 +323,8 @@ static QWidget *addControls(QWidget *parent, QVBoxLayout *lay, std::function<QSt
 	lay->addLayout(qualityRow);
 	lay->addWidget(lowerBox);
 	lay->addWidget(multiviewBox);
-	controls.push_back({dot, text, button, autoBox, quality, lowerBox, multiviewBox, updateRow, updateText});
+	controls.push_back(
+		{dot, text, button, autoBox, quality, lowerBox, multiviewBox, updateRow, updateText, updateBtn});
 	refreshControls();
 	return updateRow;
 }
@@ -428,6 +434,7 @@ void uiInit()
 	previewQuality = cfg.previewQuality;
 	previewAutoLower = cfg.previewAutoLower;
 	multiviewOnStart = cfg.multiviewOnStart;
+	updateCleanup();
 	addMenu();
 	addDock();
 	refreshTimer = new QTimer(qApp);
@@ -462,6 +469,7 @@ void uiLoaded()
 void uiShutdown()
 {
 	delete refreshTimer;
+	updateStop();
 	controls.clear();
 }
 

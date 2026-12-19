@@ -132,7 +132,7 @@ void rulesOnBitrate(int kbps)
 				st.badStreak++;
 			} else {
 				st.badStreak = 0;
-				st.armed = true; // <<< condition cleared, can fire again
+				st.armed = true; // <<< rearm
 			}
 			if (bad && st.armed && st.badStreak >= DEBOUNCE_SAMPLES &&
 			    now - st.lastFiredAt >= MIN_REFIRE_MS) {
@@ -142,7 +142,7 @@ void rulesOnBitrate(int kbps)
 			}
 		}
 	}
-	// >>> outside the lock, obs calls can take a moment
+	// >>> outside lock, obs calls slow
 	for (auto &rule : toFire) {
 		log("Rule fired: bitrate " + std::to_string(kbps) + "kbps " + jstr(rule, "condition") + " -> " +
 		    jstr(rule, "action") + " \"" + jstr(rule, "target") + "\"");

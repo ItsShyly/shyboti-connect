@@ -84,7 +84,7 @@ json obsRequest(const std::string &type, const json &data)
 	return j.is_discarded() ? json::object() : j;
 }
 
-// vvv events -> relay vvv
+// vvv events to relay vvv
 static std::mutex evMu;
 static std::set<std::string> itemScenes;
 static std::chrono::steady_clock::time_point itemsDue;
@@ -230,7 +230,7 @@ static std::string hashName(const std::string &s)
 	return buf;
 }
 
-// >>> u8string is std::u8string from c++20 on
+// >>> u8string changed in c++20
 static std::string u8(const fs::path &p)
 {
 #if defined(__cpp_char8_t)
@@ -247,7 +247,7 @@ static std::string lower(std::string s)
 	return s;
 }
 
-// >>> obs image_source wants a local file, urls get cached here
+// >>> image_source wants local files
 static std::string downloadToMedia(const std::string &url)
 {
 	if (!startsWith(url, "https://") && !startsWith(url, "http://"))
@@ -310,7 +310,7 @@ static std::string pickKind(const std::vector<std::string> &candidates)
 	throw std::runtime_error("source type not available in this OBS");
 }
 
-// >>> whole scene incl. group children, one relay hop
+// >>> whole scene, one relay hop
 static json treeItems(const std::string &sceneName, bool isGroup)
 {
 	json d = obsRequest(isGroup ? "GetGroupSceneItemList" : "GetSceneItemList", {{"sceneName", sceneName}});
@@ -354,7 +354,7 @@ static double num(const json &j, const char *key, double def)
 	return jnum(j, key, v) ? v : def;
 }
 
-// >>> semantic kind from the dashboard -> real obs input
+// >>> dashboard kind to obs input
 static json createFromElement(const json &data)
 {
 	json s = field(data, "settings");
@@ -431,7 +431,7 @@ static json createFromElement(const json &data)
 	for (auto it = inputSettings.begin(); it != inputSettings.end();)
 		it = it->is_null() ? inputSettings.erase(it) : std::next(it);
 
-	// >>> name taken = try "name 2", "name 3"...
+	// >>> name taken, append a number
 	std::string base = jstr(data, "inputName");
 	std::string sceneName = jstr(data, "sceneName");
 	std::string name = base;
@@ -452,7 +452,7 @@ static json createFromElement(const json &data)
 	if (created.is_null())
 		throw std::runtime_error("couldn't find a free source name");
 
-	// >>> gdi text/browser/color size themselves, the rest fits the box
+	// >>> some size themselves, rest fits
 	bool selfSized = startsWith(inputKind, "text_gdiplus") || inputKind == "browser_source" ||
 			 startsWith(inputKind, "color_source");
 	json transform = {{"positionX", num(box, "px", 0)},
@@ -500,7 +500,7 @@ static json sceneItemList(const json &data)
 		} catch (...) {
 			// >>> groups skip transform fields
 		}
-		// >>> canvas iframes the real page instead of an empty box
+		// >>> canvas iframes the real page
 		if (kind == "browser_source") {
 			try {
 				json s = obsRequest("GetInputSettings", {{"inputName", src}});
@@ -522,7 +522,7 @@ static json sceneItemList(const json &data)
 	return {{"sceneItems", out}};
 }
 
-// >>> relay's request names don't always match obs's exactly
+// >>> relay names differ from obs
 json handleRelayRequest(const std::string &type, const json &dataIn)
 {
 	json data = dataIn.is_object() ? dataIn : json::object();
@@ -557,7 +557,7 @@ json handleRelayRequest(const std::string &type, const json &dataIn)
 		return json::object();
 	}
 	if (type == "SetSourceSettings") {
-		// >>> text + color only, never paths/urls from the dashboard
+		// >>> text and color, never paths
 		json s = obsRequest("GetInputSettings", {{"inputName", inputName}});
 		std::string kind = jstr(s, "inputKind");
 		std::vector<std::string> allowed;
@@ -640,7 +640,7 @@ json handleRelayRequest(const std::string &type, const json &dataIn)
 		return {{"sceneItemId", field(d, "sceneItemId")}};
 	}
 	if (type == "CreateSceneItem") {
-		// >>> existing input into another scene, CreateInput can't do that
+		// >>> CreateInput cant reuse inputs
 		json d = obsRequest(type, {{"sceneName", sceneName},
 					   {"sourceName", jstr(data, "sourceName")},
 					   {"sceneItemEnabled", true}});
@@ -668,7 +668,7 @@ json handleRelayRequest(const std::string &type, const json &dataIn)
 		return json::object();
 	}
 	if (type == "GetSourceScreenshot") {
-		// >>> jpeg under 60 quality gets muddy, cap it there
+		// >>> jpeg under 60 gets muddy
 		int width = (int)std::max(8.0, std::min(4096.0, std::round(num(data, "width", 1000))));
 		int quality = (int)std::max(60.0, std::min(100.0, std::round(num(data, "quality", 75))));
 		auto t0 = std::chrono::steady_clock::now();
@@ -699,7 +699,7 @@ json handleRelayRequest(const std::string &type, const json &dataIn)
 	if (type == "GetStats")
 		return obsRequest(type);
 	if (type == "PreviewVideo") {
-		// >>> "" = program output, names = picked scenes
+		// >>> empty means program output
 		std::vector<std::string> wanted;
 		json list = arr(data, "scenes");
 		for (auto &s : list)
@@ -722,7 +722,7 @@ json handleRelayRequest(const std::string &type, const json &dataIn)
 		return json::object();
 	}
 	if (type == "SetupAudioSource") {
-		// >>> song request player: sound through obs, only on picked tracks
+		// >>> song player, picked tracks only
 		json s = obsRequest("GetInputSettings", {{"inputName", inputName}});
 		if (jstr(s, "inputKind") != "browser_source")
 			throw std::runtime_error("not a browser source");
