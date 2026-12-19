@@ -15,14 +15,72 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <regex>
 #include <set>
 #include <stdexcept>
+#include <thread>
 
 namespace fs = std::filesystem;
 
 namespace shy {
+
+// vvv scenes kept showing for screenshots vvv
+// >>> hidden scenes skip display capture, shots come out black
+struct WarmScene {
+	obs_source_t *src;
+	std::chrono::steady_clock::time_point last;
+};
+static std::mutex warmMu;
+static std::map<std::string, WarmScene> warm;
+static constexpr auto WARM_IDLE = std::chrono::seconds(20);
+
+// >>> true when it just started showing
+static bool warmScene(const std::string &name)
+{
+	if (name.empty())
+		return false;
+	std::lock_guard<std::mutex> lk(warmMu);
+	auto now = std::chrono::steady_clock::now();
+	auto it = warm.find(name);
+	if (it != warm.end()) {
+		it->second.last = now;
+		return false;
+	}
+	obs_source_t *s = obs_get_source_by_name(name.c_str());
+	if (!s)
+		return false;
+	if (!obs_source_is_scene(s)) {
+		obs_source_release(s);
+		return false;
+	}
+	obs_source_inc_showing(s);
+	warm[name] = {s, now};
+	return true;
+}
+
+void warmSweep(bool all)
+{
+	std::vector<obs_source_t *> drop;
+	{
+		std::lock_guard<std::mutex> lk(warmMu);
+		auto now = std::chrono::steady_clock::now();
+		for (auto it = warm.begin(); it != warm.end();) {
+			if (all || now - it->second.last > WARM_IDLE) {
+				drop.push_back(it->second.src);
+				it = warm.erase(it);
+			} else {
+				++it;
+			}
+		}
+	}
+	for (auto *s : drop) {
+		obs_source_dec_showing(s);
+		obs_source_release(s);
+	}
+}
+// ^^^ scenes kept showing ^^^
 
 // vvv obs-websocket in-process api vvv
 typedef void (*ws_event_cb)(uint64_t, const char *, const char *, void *);
@@ -89,7 +147,9 @@ static std::mutex evMu;
 static std::set<std::string> itemScenes;
 static std::chrono::steady_clock::time_point itemsDue;
 static bool itemsPending = false;
-static const std::regex ITEM_EVENTS("^(SceneItem|InputSettingsChanged|InputNameChanged|InputCreated|InputRemoved)");
+static const std::regex
+	ITEM_EVENTS("^(SceneItem|Input(Settings|Name|Volume|MuteState)Changed|InputCreated|InputRemoved)");
+static const std::regex SCENE_EVENTS("^Scene(Created|Removed|NameChanged|ListChanged)$");
 
 static void onWsEvent(uint64_t, const char *type, const char *data, void *)
 {
@@ -97,6 +157,10 @@ static void onWsEvent(uint64_t, const char *type, const char *data, void *)
 	if (t == "CurrentProgramSceneChanged") {
 		json d = json::parse(data ? data : "{}", nullptr, false);
 		relaySendEvent(t, {{"sceneName", jstr(d, "sceneName")}});
+		return;
+	}
+	if (std::regex_search(t, SCENE_EVENTS)) {
+		relaySendEvent("SceneListChanged", json::object());
 		return;
 	}
 	if (!std::regex_search(t, ITEM_EVENTS))
@@ -668,6 +732,9 @@ json handleRelayRequest(const std::string &type, const json &dataIn)
 		return json::object();
 	}
 	if (type == "GetSourceScreenshot") {
+		// >>> first frame of a scene that just started showing
+		if (warmScene(jstr(data, "sourceName")))
+			std::this_thread::sleep_for(std::chrono::milliseconds(150));
 		// >>> jpeg under 60 gets muddy
 		int width = (int)std::max(8.0, std::min(4096.0, std::round(num(data, "width", 1000))));
 		int quality = (int)std::max(60.0, std::min(100.0, std::round(num(data, "quality", 75))));

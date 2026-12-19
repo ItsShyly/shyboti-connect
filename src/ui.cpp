@@ -108,7 +108,6 @@ static const char *DOCK_ID = "shyboti-dock";
 static bool autoConnect = true; // <<< cached, refresh runs 2x/s
 static int previewQuality = 2;
 static bool previewAutoLower = true;
-static bool multiviewOnStart = false;
 
 // >>> string compare gets 0.2.10 wrong
 static bool isNewer(const std::string &latest, const std::string &current)
@@ -198,16 +197,6 @@ static void setPreview(int quality, bool autoLower)
 	previewConfigure(quality, autoLower);
 }
 
-static void setMultiviewOnStart(bool on)
-{
-	if (multiviewOnStart == on)
-		return;
-	multiviewOnStart = on;
-	Config c = loadConfig();
-	c.multiviewOnStart = on;
-	saveConfig(c);
-}
-
 static QIcon dotIcon(const QColor &color)
 {
 	QPixmap pm(12, 12);
@@ -229,7 +218,6 @@ struct Controls {
 	QPointer<QCheckBox> autoBox;
 	QPointer<QComboBox> quality;
 	QPointer<QCheckBox> lowerBox;
-	QPointer<QCheckBox> multiviewBox;
 	QPointer<QWidget> updateRow;
 	QPointer<QLabel> updateText;
 	QPointer<QPushButton> updateBtn;
@@ -246,8 +234,6 @@ static void refreshControls()
 	controls.erase(std::remove_if(controls.begin(), controls.end(), [](const Controls &c) { return !c.text; }),
 		       controls.end());
 	for (auto &c : controls) {
-		QSignalBlocker blockM(c.multiviewBox);
-		c.multiviewBox->setChecked(multiviewOnStart);
 		UpdateState st = updateState();
 		c.updateRow->setVisible(st != UpdateState::Idle || !update.isEmpty());
 		c.updateText->setText(st == UpdateState::Loading     ? T("Update.Loading")
@@ -300,9 +286,6 @@ static QWidget *addControls(QWidget *parent, QVBoxLayout *lay, std::function<QSt
 	});
 	QObject::connect(lowerBox, &QCheckBox::toggled, parent, [](bool on) { setPreview(previewQuality, on); });
 
-	auto *multiviewBox = new QCheckBox(T("Multiview.OnStart"), parent);
-	QObject::connect(multiviewBox, &QCheckBox::toggled, parent, [](bool on) { setMultiviewOnStart(on); });
-
 	auto *updateRow = new QWidget(parent);
 	auto *updateLay = new QVBoxLayout(updateRow);
 	updateLay->setContentsMargins(0, 0, 0, 0);
@@ -322,9 +305,7 @@ static QWidget *addControls(QWidget *parent, QVBoxLayout *lay, std::function<QSt
 	lay->addWidget(autoBox);
 	lay->addLayout(qualityRow);
 	lay->addWidget(lowerBox);
-	lay->addWidget(multiviewBox);
-	controls.push_back(
-		{dot, text, button, autoBox, quality, lowerBox, multiviewBox, updateRow, updateText, updateBtn});
+	controls.push_back({dot, text, button, autoBox, quality, lowerBox, updateRow, updateText, updateBtn});
 	refreshControls();
 	return updateRow;
 }
@@ -433,12 +414,14 @@ void uiInit()
 	autoConnect = cfg.autoConnect;
 	previewQuality = cfg.previewQuality;
 	previewAutoLower = cfg.previewAutoLower;
-	multiviewOnStart = cfg.multiviewOnStart;
 	updateCleanup();
 	addMenu();
 	addDock();
 	refreshTimer = new QTimer(qApp);
-	QObject::connect(refreshTimer, &QTimer::timeout, refreshTimer, []() { refreshControls(); });
+	QObject::connect(refreshTimer, &QTimer::timeout, refreshTimer, []() {
+		refreshControls();
+		warmSweep(false);
+	});
 	refreshTimer->start(500);
 }
 
@@ -446,12 +429,6 @@ void uiInit()
 void uiLoaded()
 {
 	Config c = loadConfig();
-	// >>> obs may restore its own projectors first, don't open a second one
-	if (c.multiviewOnStart)
-		QTimer::singleShot(1500, qApp, []() {
-			if (!jtruthy(scanProjectors(), "open"))
-				obs_frontend_open_projector("Multiview", -1, "", "");
-		});
 	if (c.dockShown)
 		return;
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
@@ -470,6 +447,7 @@ void uiShutdown()
 {
 	delete refreshTimer;
 	updateStop();
+	warmSweep(true);
 	controls.clear();
 }
 

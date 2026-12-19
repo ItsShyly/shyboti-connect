@@ -17,7 +17,6 @@ struct Config {
 	bool dockShown = false;
 	int previewQuality = 2; // <<< 0 off, 1 low, 2 medium, 3 high
 	bool previewAutoLower = true;
-	bool multiviewOnStart = false;
 };
 Config loadConfig();
 void saveConfig(const Config &c);
@@ -40,6 +39,7 @@ json handleRelayRequest(const std::string &type, const json &data);
 void obsEventsStart();
 void obsEventsStop();
 void obsEventsTick();
+void warmSweep(bool all);
 
 // vvv relay vvv
 enum class RelayState { Off, Connecting, Connected, InvalidToken, Replaced };
