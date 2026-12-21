@@ -108,6 +108,7 @@ static const char *DOCK_ID = "shyboti-dock";
 static bool autoConnect = true; // <<< cached, refresh runs 2x/s
 static int previewQuality = 2;
 static bool previewAutoLower = true;
+static bool warmScenes = true;
 
 // >>> string compare gets 0.2.10 wrong
 static bool isNewer(const std::string &latest, const std::string &current)
@@ -197,6 +198,17 @@ static void setPreview(int quality, bool autoLower)
 	previewConfigure(quality, autoLower);
 }
 
+static void setWarmScenes(bool on)
+{
+	if (warmScenes == on)
+		return;
+	warmScenes = on;
+	Config c = loadConfig();
+	c.warmScenes = on;
+	saveConfig(c);
+	warmConfigure(on);
+}
+
 static QIcon dotIcon(const QColor &color)
 {
 	QPixmap pm(12, 12);
@@ -218,6 +230,7 @@ struct Controls {
 	QPointer<QCheckBox> autoBox;
 	QPointer<QComboBox> quality;
 	QPointer<QCheckBox> lowerBox;
+	QPointer<QCheckBox> warmBox;
 	QPointer<QWidget> updateRow;
 	QPointer<QLabel> updateText;
 	QPointer<QPushButton> updateBtn;
@@ -248,6 +261,8 @@ static void refreshControls()
 		c.autoBox->setChecked(autoConnect);
 		QSignalBlocker blockQ(c.quality);
 		c.quality->setCurrentIndex(previewQuality);
+		QSignalBlocker blockW(c.warmBox);
+		c.warmBox->setChecked(warmScenes);
 		QSignalBlocker blockL(c.lowerBox);
 		c.lowerBox->setChecked(previewAutoLower);
 		c.lowerBox->setEnabled(previewQuality > 1);
@@ -286,6 +301,13 @@ static QWidget *addControls(QWidget *parent, QVBoxLayout *lay, std::function<QSt
 	});
 	QObject::connect(lowerBox, &QCheckBox::toggled, parent, [](bool on) { setPreview(previewQuality, on); });
 
+	auto *warmBox = new QCheckBox(T("WarmScenes"), parent);
+	warmBox->setToolTip(T("WarmScenes.Tip"));
+	QObject::connect(warmBox, &QCheckBox::toggled, parent, [](bool on) {
+		setWarmScenes(on);
+		refreshControls();
+	});
+
 	auto *updateRow = new QWidget(parent);
 	auto *updateLay = new QVBoxLayout(updateRow);
 	updateLay->setContentsMargins(0, 0, 0, 0);
@@ -305,7 +327,8 @@ static QWidget *addControls(QWidget *parent, QVBoxLayout *lay, std::function<QSt
 	lay->addWidget(autoBox);
 	lay->addLayout(qualityRow);
 	lay->addWidget(lowerBox);
-	controls.push_back({dot, text, button, autoBox, quality, lowerBox, updateRow, updateText, updateBtn});
+	lay->addWidget(warmBox);
+	controls.push_back({dot, text, button, autoBox, quality, lowerBox, warmBox, updateRow, updateText, updateBtn});
 	refreshControls();
 	return updateRow;
 }
@@ -414,6 +437,8 @@ void uiInit()
 	autoConnect = cfg.autoConnect;
 	previewQuality = cfg.previewQuality;
 	previewAutoLower = cfg.previewAutoLower;
+	warmScenes = cfg.warmScenes;
+	warmConfigure(warmScenes);
 	updateCleanup();
 	addMenu();
 	addDock();

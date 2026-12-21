@@ -27,13 +27,14 @@ namespace fs = std::filesystem;
 namespace shy {
 
 // vvv scenes kept showing for screenshots vvv
-// >>> hidden scenes skip display capture, shots come out black
+// >>> only scenes asked for, sleep after 20 s idle
 struct WarmScene {
 	obs_source_t *src;
 	std::chrono::steady_clock::time_point last;
 };
 static std::mutex warmMu;
 static std::map<std::string, WarmScene> warm;
+static bool warmOn = true;
 static constexpr auto WARM_IDLE = std::chrono::seconds(20);
 
 // >>> true when it just started showing
@@ -42,6 +43,8 @@ static bool warmScene(const std::string &name)
 	if (name.empty())
 		return false;
 	std::lock_guard<std::mutex> lk(warmMu);
+	if (!warmOn)
+		return false;
 	auto now = std::chrono::steady_clock::now();
 	auto it = warm.find(name);
 	if (it != warm.end()) {
@@ -79,6 +82,15 @@ void warmSweep(bool all)
 		obs_source_dec_showing(s);
 		obs_source_release(s);
 	}
+}
+void warmConfigure(bool on)
+{
+	{
+		std::lock_guard<std::mutex> lk(warmMu);
+		warmOn = on;
+	}
+	if (!on)
+		warmSweep(true);
 }
 // ^^^ scenes kept showing ^^^
 

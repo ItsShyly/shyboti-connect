@@ -78,6 +78,8 @@ Config loadConfig()
 		c.previewQuality = std::max(0, std::min(3, (int)q));
 	if (j.is_object() && j.contains("previewAutoLower"))
 		c.previewAutoLower = jtruthy(j, "previewAutoLower");
+	if (j.is_object() && j.contains("warmScenes"))
+		c.warmScenes = jtruthy(j, "warmScenes");
 	// >>> no token, take old agent one
 	if (c.token.empty()) {
 		fs::path old = homeDir() / ".shyboti-agent" / "config.json";
@@ -104,6 +106,7 @@ void saveConfig(const Config &c)
 	j["dockShown"] = c.dockShown;
 	j["previewQuality"] = c.previewQuality;
 	j["previewAutoLower"] = c.previewAutoLower;
+	j["warmScenes"] = c.warmScenes;
 	writeJsonFile(configPath("config.json"), j);
 }
 
